@@ -11,10 +11,11 @@ def test_catalog_has_the_five_launch_blueprints():
 def test_every_blueprint_pins_a_known_preset_and_minimal_toolsets():
     for bp in CATALOG.values():
         assert bp.model_preset in MODEL_PRESETS
-        # ≤3, not ≤2: CLI-skill bots (email_triage, scheduler) need terminal
-        # for the CLI their skill drives plus cronjob for their routine. The
-        # invariant's purpose is minimal contexts, not a hard two.
-        assert 1 <= len(bp.toolsets) <= 3, f"{bp.key} must stay minimal (context bloat)"
+        # ≤4, not ≤3: CLI-skill bots (email_triage, scheduler) need terminal
+        # for the CLI their skill drives plus cronjob for their routine, and
+        # file_read for uploaded attachments. The invariant's purpose is
+        # minimal contexts, not a hard two.
+        assert 1 <= len(bp.toolsets) <= 4, f"{bp.key} must stay minimal (context bloat)"
         assert bp.soul and "{name}" in bp.soul
         bp.soul.format(name="Test Bot")  # renders cleanly - no stray braces that break provisioning
         if bp.routine:
@@ -30,8 +31,25 @@ def test_cli_skill_blueprints_carry_the_bundles_their_skills_drive():
     (himalaya, google-workspace's gws): a CLI runs through terminal, and
     their routines need cronjob."""
     assert get_blueprint("notes").toolsets == ("file",)
-    assert get_blueprint("email_triage").toolsets == ("todo", "cronjob", "terminal")
-    assert get_blueprint("scheduler").toolsets == ("todo", "cronjob", "terminal")
+    assert get_blueprint("email_triage").toolsets == ("todo", "cronjob", "terminal", "file_read")
+    assert get_blueprint("scheduler").toolsets == ("todo", "cronjob", "terminal", "file_read")
+
+
+def test_every_blueprint_can_read_uploaded_files():
+    """Any bot can be the front door or a dispatch target for a user upload, so
+    every blueprint must resolve to a read-only read_file capability — either
+    through the `file_read` toolset or the existing `file` bundle.  The path is
+    delivered, not the bytes: scalable for PDF/DOCX/XLSX and large files."""
+    from toolsets import resolve_toolset
+
+    for bp in CATALOG.values():
+        tools = set()
+        for ts in bp.toolsets:
+            tools.update(resolve_toolset(ts))
+        assert "read_file" in tools, f"{bp.key} cannot open an uploaded file"
+        # A read-only surface never grants writes to an untrusted upload.
+        assert "write_file" not in tools or "file" in bp.toolsets, (
+            f"{bp.key} got write access without the explicit `file` bundle")
 
 
 def test_every_blueprint_toolset_is_a_real_non_composite_bundle():
@@ -94,7 +112,9 @@ def test_orchestrator_soul_states_capabilities_and_guardrails():
     itself. These are explicit capability facts, enforced by the tests so a
     future SOUL edit cannot quietly delete them."""
     soul = get_blueprint("orchestrator").soul
-    assert "exactly three tools" in soul
+    assert "read_file" in soul
+    assert "(read-only)" in soul
+    assert "You cannot WRITE files" in soul
     assert "concierge_dispatch is the ONLY" in soul
     assert "NO progress information" in soul
     assert "MEDIA:<absolute path>" in soul
@@ -129,9 +149,9 @@ def test_orchestrator_blueprint_matches_locked_design():
         "and answers with the result."
     )
     assert bp.model_preset == "core"
-    assert bp.toolsets == ("web", "concierge_dispatch")
+    assert bp.toolsets == ("web", "concierge_dispatch", "file_read")
     assert "terminal" not in bp.toolsets
-    assert "file" not in bp.toolsets
+    assert "file" not in bp.toolsets  # read-only `file_read`, never `file`/writes
     assert bp.skills == ()
     assert bp.memory_provider == "honcho"
     assert bp.connects == ()

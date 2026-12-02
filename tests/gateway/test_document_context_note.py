@@ -35,6 +35,8 @@ class TestTextDocumentNote:
         assert "included below" not in note
         assert "/cache/doc_notes.txt" in note
         assert "read" in note.lower()
+        assert "read_file" in note  # the read-only tool, not just prose
+        assert "offset/limit" in note  # large files are paged, not inlined
 
     @pytest.mark.asyncio
     async def test_event_contract_marks_non_inlined_text_and_preserves_path(self):
@@ -90,6 +92,10 @@ class TestBinaryDocumentNote:
         assert "/cache/doc_contract.pdf" in note
         # Tells the agent to read it by extracting the text...
         assert "extract" in note.lower()
+        # ...with the read-only read_file tool (PDF/DOCX/XLSX extraction), not an
+        # unavailable terminal/skill, and paginated for large files.
+        assert "read_file" in note
+        assert "offset/limit" in note
         # ...and does NOT steer it into punting back to the user (the bug).
         assert "ask the user" not in note.lower()
 

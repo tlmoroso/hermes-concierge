@@ -1180,7 +1180,8 @@ def test_refresh_souls_repairs_stale_persona(concierge_home):
     assert profile in updated
     rendered = (pdir / "SOUL.md").read_text()
     assert rendered.startswith("# Assistant")            # name preserved
-    assert "exactly three tools" in rendered               # new guardrails landed
+    assert "read_file" in rendered                        # new read capability landed
+    assert "You cannot WRITE files" in rendered
     assert "concierge_dispatch" in rendered
     assert rendered == get_blueprint("orchestrator").soul.format(
         name="Assistant")
@@ -1334,7 +1335,7 @@ def test_refresh_souls_upgrades_stale_toolsets(concierge_home):
 
     assert profile in provision.refresh_souls()
     cfg = _yaml(pdir / "config.yaml")
-    expected = ["web", "concierge_dispatch"]
+    expected = ["web", "concierge_dispatch", "file_read"]
     assert cfg["toolsets"] == expected
     assert cfg["platform_toolsets"]["discord"] == expected
     assert cfg["platform_toolsets"]["cron"] == expected

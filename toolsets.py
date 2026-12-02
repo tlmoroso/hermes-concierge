@@ -121,6 +121,16 @@ TOOLSETS = {
         "search (content + files)",
         ["read_file", "write_file", "patch", "search_files"],
     ),
+    # Read-only companion to `file`: lets a bot OPEN an uploaded document
+    # (read_file auto-extracts PDF/DOCX/XLSX/PPTX/ODF/EPUB/SQLite and paginates
+    # large files via offset/limit) WITHOUT granting write_file/patch.  Used by
+    # the concierge front door + its workers so an untrusted attachment can be
+    # inspected on demand from its cached path instead of being inlined whole.
+    "file_read": _ts(
+        "Read-only file access: read (with PDF/DOCX/XLSX/document text "
+        "extraction) and search files, no writes",
+        ["read_file", "search_files"],
+    ),
     "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
     "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
     "memory": _ts("Persistent memory across sessions (personal notes + user profile)", ["memory"]),

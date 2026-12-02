@@ -391,37 +391,6 @@ def _dispatch_fetch_anchor_id() -> int:
                 - 1420070400000.0) * (1 << 22))
 
 
-def _concierge_dispatch_worker_text(event, task: str) -> str:
-    """Build the worker lane's inbound turn text for one orchestrator dispatch.
-
-    The Discord adapter INLINES a text attachment's content into ``event.text``
-    (``[Content of <name>]: ...``) so the orchestrator can read an uploaded
-    file.  The driver, however, replaces ``event.text`` with the SHORT dispatch
-    ``task``; ``dataclasses.replace`` keeps ``media_urls`` (the cached path) but
-    DROPS the inlined content.  A worker bot has narrow toolsets (no file
-    tools), so it is left with a path note it cannot open — the
-    ``I couldn't open the attached ... (file access blocked)`` failure from the
-    2026-12 Monaco itinerary thread.
-
-    Carry the ORIGINAL inbound text (the user's message AND any inlined file
-    content) into the worker's turn as a clearly-labelled context block, so
-    every worker sees exactly what the orchestrator saw, verbatim, with no file
-    tool required.  Image/audio/video bytes still ride on ``media_urls``;
-    binary documents keep their path note (a worker WITH a read tool can still
-    open them).  No attachments -> the task verbatim, behaviour unchanged.
-    """
-    if not (getattr(event, "media_urls", None) or []):
-        return task
-    original = (getattr(event, "text", None) or "").strip()
-    if not original:
-        return task
-    return (
-        f"{task}\n\n"
-        "[The user's message and any attached file content, verbatim:]\n"
-        f"{original}"
-    )
-
-
 class ConciergeDiscordMixin:
     """``build_source`` override carrying the concierge routing verdict.
 
@@ -2178,8 +2147,7 @@ class ConciergeDiscordMixin:
             worker_source = dataclasses.replace(
                 source, profile=worker, chat_id=str(worker_channel))
             worker_event = dataclasses.replace(
-                event, source=worker_source,
-                text=_concierge_dispatch_worker_text(event, task),
+                event, source=worker_source, text=task,
                 raw_message=_DispatchFetchAnchor(
                     self._concierge_dispatch_channel_object(worker_channel),
                     _dispatch_fetch_anchor_id()),
@@ -2188,8 +2156,15 @@ class ConciergeDiscordMixin:
                 worker_event.channel_context = home_history
             worker_event.media_urls = list(worker_event.media_urls or [])
             worker_event.media_types = list(worker_event.media_types or [])
-            worker_event.media_text_inlined = list(
-                worker_event.media_text_inlined or [])
+            # The worker receives the cached PATH, never the inlined bytes: the
+            # driver replaced event.text with the short task, so a copied
+            # "content has been included below" flag would be a LIE (the 2026-12
+            # Monaco "file access blocked" answer).  Force path-based document
+            # notes so the worker opens the file with its read_file tool — a
+            # constant-size note per file, scalable and format-agnostic
+            # (PDF/DOCX/XLSX included) — instead of waiting for bytes that are
+            # not there.  The orchestrator's own turn keeps its inlined text.
+            worker_event.media_text_inlined = [False] * len(worker_event.media_urls)
             worker_event.metadata = dict(worker_event.metadata or {})
             # Catch the worker's FINAL answer in-process (the wrap records it).
             # Channel-history scraping below remains a FALLBACK, not the source
