@@ -427,6 +427,67 @@ def test_directive_dispatches_through_the_worker_and_summarizes(rig, monkeypatch
     assert (str(HOME), PHASE_B_ANSWER) in seams.sent
 
 
+# ── (1a) Uploaded attachments reach the worker (2026-12 Monaco regression) ──
+
+
+def test_dispatch_worker_text_no_attachments_is_verbatim():
+    """No attachments -> the short task verbatim (unchanged behaviour)."""
+    event = SimpleNamespace(text="user asked something", media_urls=[])
+    assert concierge_mixin._concierge_dispatch_worker_text(event, TASK) == TASK
+    # a missing media_urls attribute must also fail closed to the bare task
+    assert concierge_mixin._concierge_dispatch_worker_text(
+        SimpleNamespace(text="hi"), TASK) == TASK
+
+
+def test_dispatch_worker_text_carries_inlined_file():
+    """With an attachment, the worker sees the task AND the inlined file."""
+    inline = "[Content of itinerary.md]:\n# Monte Carlo trip\n- fly into NCE"
+    event = SimpleNamespace(
+        text=f"{inline}\n\nplease price this itinerary",
+        media_urls=["/cache/doc_itinerary.md"])
+    out = concierge_mixin._concierge_dispatch_worker_text(event, TASK)
+    assert out.startswith(TASK)
+    assert inline in out
+    assert "please price this itinerary" in out
+    assert "[The user's message and any attached file content, verbatim:]" in out
+
+
+def test_attachment_content_reaches_the_worker_lane(rig, monkeypatch):
+    """Regression for the live 2026-12 Monaco thread: the researcher answered
+    "file access blocked" because the driver replaced ``event.text`` with the
+    short task, dropping the attachment the Discord adapter had inlined.  The
+    worker must now receive the task PLUS the user's message and file content,
+    verbatim; the phase-B turn keeps the original text unchanged.
+    """
+    _seed(rig)
+    _fake_provision(rig, monkeypatch, [])
+    _wire_io(rig, monkeypatch)
+    calls = []
+    _install_handler(rig, calls, {ORCH: DIRECTIVE, WORKER_PROFILE: WORKER_ANSWER})
+
+    inline = ("[Content of monte-carlo-itinerary.md]:\n"
+              "# Monte Carlo / Monaco\nDates: Dec 28 - Jan 3\nBase: Hermitage")
+    trigger = _trigger(rig, text=f"{inline}\n\n[Operator] What would this cost?")
+    trigger.media_urls = [
+        "/root/.hermes/cache/documents/native-inputs/abc/doc_monte-carlo-itinerary.md"]
+    trigger.media_types = ["text/plain"]
+    trigger.media_text_inlined = [True]
+
+    _drive(rig, trigger)
+
+    worker_call = next(c for c in calls
+                       if getattr(c.source, "profile", None) == WORKER_PROFILE)
+    assert worker_call.text.startswith(TASK)
+    assert inline in worker_call.text
+    assert "What would this cost?" in worker_call.text
+    # media references still ride on the cloned worker event
+    assert worker_call.media_urls == trigger.media_urls
+    # phase B is untouched: it keeps the original trigger text verbatim
+    phase_b = next(c for c in calls
+                   if getattr(c, concierge_mixin._CONCIERGE_DISPATCH_ATTR, None))
+    assert phase_b.text == trigger.text
+
+
 def test_synthetic_lanes_have_unique_request_identities(rig, monkeypatch):
     """Regression for the live private-home ``admission_conflict`` follow-up.
 
