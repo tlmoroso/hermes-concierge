@@ -738,3 +738,16 @@ class TestManifestMatchesInRepoLists:
         for version in ("1.2", "1.3"):
             assert f"meta/muse-spark-{version}" in nous
             assert f"meta/muse-spark-{version}-contributor" not in nous
+
+    def test_nous_curated_tracks_current_tencent_hy4_lineup(self):
+        """REGRESSION 2026-12-13: the picker's curated list still offered the
+        retired `tencent/hy4-preview` and omitted `tencent/hy4`, so a picker
+        selection 404'd on Nous Portal while a typed `/model tencent/hy4`
+        validated fine against the live catalog. The curated snapshot must carry
+        the current lineup."""
+        from hermes_cli.models_catalog_static import _PROVIDER_MODELS
+
+        nous = _PROVIDER_MODELS["nous"]
+        assert "tencent/hy4" in nous
+        assert "tencent/hy4-flash" in nous
+        assert "tencent/hy4-preview" not in nous

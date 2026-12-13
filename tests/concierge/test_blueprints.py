@@ -52,6 +52,21 @@ def test_every_blueprint_can_read_uploaded_files():
             f"{bp.key} got write access without the explicit `file` bundle")
 
 
+def test_every_model_preset_is_in_the_nous_picker_catalog():
+    """REGRESSION 2026-12-13: presets pinned `tencent/hy4-preview` after Nous
+    Portal retired it, so every provisioned bot's config.yaml pointed at a 404
+    and the picker's curated list offered the same dead id. A preset must always
+    name a model the picker's Nous curated list actually carries, so the two
+    snapshots cannot drift apart again."""
+    from hermes_cli.models_catalog_static import _PROVIDER_MODELS
+    from concierge.blueprints import MODEL_PRESETS
+
+    nous = set(_PROVIDER_MODELS["nous"])
+    for name, preset in MODEL_PRESETS.items():
+        assert preset.provider == "nous", f"{name} preset is off the Nous route"
+        assert preset.model in nous, f"{name} preset {preset.model} is not pickable"
+
+
 def test_every_blueprint_toolset_is_a_real_non_composite_bundle():
     """Every toolset entry names a real toolsets.py bundle — never a
     ``hermes-*`` composite (those re-expand to the full default tool range

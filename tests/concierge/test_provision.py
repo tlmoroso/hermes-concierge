@@ -1316,8 +1316,8 @@ def test_refresh_souls_also_seeds_a_notes_vault(concierge_home):
 
 def test_refresh_souls_upgrades_stale_toolsets(concierge_home):
     """config.yaml is written ONCE too: without this repair the new dispatch
-    tool never reaches a live orchestrator even after the SOUL is refreshed.
-    Other config keys must survive verbatim."""
+    tool AND a retired model preset never reach a live orchestrator even after
+    the SOUL is refreshed. Other config keys must survive verbatim."""
     from concierge import provision, registry
     from concierge.blueprints import get_blueprint
 
@@ -1331,7 +1331,7 @@ def test_refresh_souls_upgrades_stale_toolsets(concierge_home):
     (pdir / "config.yaml").write_text(
         "toolsets:\n  - web\n"
         "platform_toolsets:\n  discord:\n    - web\n  cron:\n    - web\n"
-        "model:\n  default: keep-me\n")
+        "model:\n  default: keep-me\n  base_url: https://keep-me.example/v1\n")
 
     assert profile in provision.refresh_souls()
     cfg = _yaml(pdir / "config.yaml")
@@ -1339,5 +1339,12 @@ def test_refresh_souls_upgrades_stale_toolsets(concierge_home):
     assert cfg["toolsets"] == expected
     assert cfg["platform_toolsets"]["discord"] == expected
     assert cfg["platform_toolsets"]["cron"] == expected
-    assert cfg["model"]["default"] == "keep-me"
+    # The pinned model is blueprint-owned too: a preset the Portal has retired
+    # is repaired here (2026-12-13 hy4-preview incident), while unrelated keys
+    # such as model.base_url / api_mode survive verbatim.
+    from concierge.blueprints import MODEL_PRESETS
+    preset = MODEL_PRESETS[get_blueprint("orchestrator").model_preset]
+    assert cfg["model"]["default"] == preset.model
+    assert cfg["model"]["provider"] == preset.provider
+    assert cfg["model"]["base_url"] == "https://keep-me.example/v1"  # untouched
     assert provision.refresh_souls() == []  # idempotent

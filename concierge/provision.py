@@ -591,25 +591,41 @@ def _seed_notes_vault(profile_dir: Path, user_id: Optional[str]) -> str:
     return str(vault)
 
 
-def _refresh_bot_toolsets(profile_dir: Path, bp) -> bool:
-    """Deploy-time: re-pin the three toolset keys from the CURRENT blueprint.
+def _refresh_bot_settings(profile_dir: Path, bp) -> bool:
+    """Deploy-time: re-pin the toolset keys AND the model preset from the CURRENT blueprint.
 
     A blueprint toolset change (e.g. adding ``concierge_dispatch``) otherwise
     NEVER reaches an already-provisioned profile — config.yaml is written once
-    at provisioning, exactly like SOUL.md. Only the three toolset keys are
+    at provisioning, exactly like SOUL.md.  The SAME is true of ``model.default``:
+    a preset naming a model the Portal has since retired leaves EVERY live bot
+    calling a 404 (2026-12-13: ``tencent/hy4-preview`` was removed, and a typed
+    ``/model tencent/hy4`` on the orchestrator could not reach the dispatched
+    worker bots, each pinned to its own stale config.yaml).  Only these keys are
     touched; every other config key is preserved verbatim by the raw
     read-modify-write. Returns True when a write was needed.
     """
+    from concierge.blueprints import MODEL_PRESETS
+
     desired = {
         "toolsets": list(bp.toolsets),
         "platform_toolsets.discord": list(bp.toolsets),
         "platform_toolsets.cron": list(bp.toolsets),
     }
+    preset = MODEL_PRESETS.get(bp.model_preset)
+    if preset is not None:
+        desired["model.default"] = preset.model
+        desired["model.provider"] = preset.provider
     cfg = read_user_config_raw(profile_dir / "config.yaml")
-    pt = cfg.get("platform_toolsets") or {}
-    if (cfg.get("toolsets") == desired["toolsets"]
-            and pt.get("discord") == desired["platform_toolsets.discord"]
-            and pt.get("cron") == desired["platform_toolsets.cron"]):
+
+    def _get(dotted: str):
+        node = cfg
+        for key in dotted.split("."):
+            if not isinstance(node, dict):
+                return None
+            node = node.get(key)
+        return node
+
+    if all(_get(k) == v for k, v in desired.items()):
         return False
     _seed_profile_config(profile_dir, desired)
     return True
@@ -1240,9 +1256,10 @@ def refresh_souls() -> list[str]:
     that is deployed to the VM never reaches an already-provisioned profile —
     the live bot keeps obeying the OLD persona forever (the 2026-11-24 root
     cause for the stale orchestrator SOUL). The SAME is true of config.yaml's
-    toolset keys, so this also re-pins ``toolsets`` +
-    ``platform_toolsets.{discord,cron}`` from the current blueprint (needed for
-    the new dispatch tool to reach live orchestrators), and ensures the
+    toolset keys AND the pinned model, so this also re-pins ``toolsets`` +
+    ``platform_toolsets.{discord,cron}`` and ``model.default``/``model.provider``
+    from the current blueprint (needed for the dispatch tool AND for retiring a
+    model the Portal removed), and ensures the
     durable vault for vault-backed blueprints. This is the operator's
     deploy-time repair: run it after syncing catalog changes, before
     restarting the gateway, under the hub profile (``hermes -p concierge``).
@@ -1309,9 +1326,9 @@ def refresh_souls() -> list[str]:
         soul_changed = rendered != current
         if soul_changed:
             atomic_write_text(soul_path, rendered)
-        # A blueprint toolset change (the dispatch tool) must reach live
-        # profiles too — config.yaml is written once, exactly like SOUL.md.
-        toolsets_changed = _refresh_bot_toolsets(
+        # A blueprint toolset/model change must reach live profiles too —
+        # config.yaml is written once, exactly like SOUL.md.
+        settings_changed = _refresh_bot_settings(
             soul_path.parent, get_blueprint(blueprint))
         # A vault-backed blueprint needs its durable vault + env var even when
         # its SOUL was already current (e.g. a notes bot provisioned before the
@@ -1319,7 +1336,7 @@ def refresh_souls() -> list[str]:
         if get_blueprint(blueprint).vault:
             _seed_notes_vault(soul_path.parent,
                               profile_to_user.get(profile_name))
-        if soul_changed or toolsets_changed:
+        if soul_changed or settings_changed:
             updated.append(profile_name)
     return updated
 

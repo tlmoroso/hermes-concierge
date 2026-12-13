@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-10-26T19:00:43Z",
+  "updated_at": "2026-12-13T18:58:57Z",
   "metadata": {
     "source": "hermes-agent repo",
     "docs": "https://hermes-agent.nousresearch.com/docs/reference/model-catalog"
@@ -214,7 +214,11 @@
           "description": ""
         },
         {
-          "id": "tencent/hy4-preview",
+          "id": "tencent/hy4",
+          "description": ""
+        },
+        {
+          "id": "tencent/hy4-flash",
           "description": ""
         },
         {
@@ -463,7 +467,10 @@
           "id": "xiaomi/mimo-v2.5-pro"
         },
         {
-          "id": "tencent/hy4-preview"
+          "id": "tencent/hy4"
+        },
+        {
+          "id": "tencent/hy4-flash"
         },
         {
           "id": "tencent/hy3"
