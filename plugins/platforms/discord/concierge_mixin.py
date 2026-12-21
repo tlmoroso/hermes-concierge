@@ -2144,14 +2144,34 @@ class ConciergeDiscordMixin:
         reply_key = (worker, str(worker_channel))
         try:
             home_history = await self._concierge_fetch_room_history(event)
+            # The worker lane is a SYNTHETIC turn on the worker's OWN
+            # channel. It must NOT inherit the trigger's thread identity:
+            # ``_thread_metadata_for_event`` reads ``source.thread_id`` and
+            # Discord's ``send`` lets ``metadata.thread_id`` WIN over
+            # ``chat_id`` — so an inherited thread stamp delivered the
+            # worker's RAW answer (vault filenames, MOCs, lint notes) into
+            # the USER's thread ahead of the phase-B summary (2026-12-21
+            # "Shopping List" incident). Clear every thread/auto-thread
+            # stamp: the worker's reply belongs in the worker channel, which
+            # is also where the history-scrape fallback looks for it.
             worker_source = dataclasses.replace(
-                source, profile=worker, chat_id=str(worker_channel))
+                source, profile=worker, chat_id=str(worker_channel),
+                chat_type="group", thread_id=None, parent_chat_id=None,
+                prospective_thread_id=None, auto_thread_created=False,
+                auto_thread_initial_name=None)
+            # A worker post must not quote the user's trigger message: that
+            # reference would point into the user's thread from a different
+            # channel. "" is the "no anchor" sentinel (Telegram's topic
+            # transfer uses the same one); the lane still gets its OWN
+            # message_id so native admission cannot collide with the trigger.
+            worker_lane = _concierge_lane_identity(event)
+            worker_lane["reply_anchor_override"] = ""
             worker_event = dataclasses.replace(
                 event, source=worker_source, text=task,
                 raw_message=_DispatchFetchAnchor(
                     self._concierge_dispatch_channel_object(worker_channel),
                     _dispatch_fetch_anchor_id()),
-                **_concierge_lane_identity(event))
+                **worker_lane)
             if home_history is not None:
                 worker_event.channel_context = home_history
             worker_event.media_urls = list(worker_event.media_urls or [])
@@ -2169,8 +2189,11 @@ class ConciergeDiscordMixin:
             # Catch the worker's FINAL answer in-process (the wrap records it).
             # Channel-history scraping below remains a FALLBACK, not the source
             # of truth: a lazily created worker channel is often EMPTY and the
-            # worker event can inherit the trigger's thread lane, so the reply
-            # never lands in the channel we scrape (2026-11-25 incident).
+            # worker's answer may not be visible in the window we scrape
+            # (2026-11-25 incident). The worker lane no longer inherits the
+            # trigger's thread identity, so its reply at least lands in the
+            # worker channel this fallback reads — but the in-process capture
+            # is still the reliable path.
             from tools.concierge_dispatch_tool import (
                 expect_worker_reply, take_worker_reply)
 

@@ -118,11 +118,10 @@ def take_dispatch_intent(event) -> Optional[tuple[str, str]]:
 # ── Worker reply capture ──────────────────────────────────────────────────
 # The dispatch driver needs the worker's FINAL text (an ARTIFACT:<path> line,
 # a research answer, ...). Reading it back from Discord channel history is
-# UNRELIABLE: a lazily created worker channel can be empty, the worker event
-# can inherit the trigger's thread lane so the reply lands elsewhere, or the
-# channel object can be unresolvable. 2026-11-25 incident: the artifacts
-# worker wrote the file AND answered ARTIFACT:<path>, but the driver scraped
-# an empty window and told the user "Files Bot is unavailable".
+# UNRELIABLE: a lazily created worker channel can be empty, and the worker's
+# answer need not be visible in the window we scrape. 2026-11-25 incident: the
+# artifacts worker wrote the file AND answered ARTIFACT:<path>, but the driver
+# scraped an empty window and told the user "Files Bot is unavailable".
 # Instead the wrap records the response IN-PROCESS, keyed by (profile, chat_id)
 # — both sides can compute it and it survives event clones. The history scrape
 # remains as a fallback for any path the wrap does not see.

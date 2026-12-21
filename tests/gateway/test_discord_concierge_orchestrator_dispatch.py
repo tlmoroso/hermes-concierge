@@ -97,6 +97,7 @@ WORKER_KEY = "researcher"
 WORKER_TITLE = "Researcher Bot"
 WORKER_PROFILE = "bot-researcher-1001"  # what the fake provision mints
 WORKER_CHANNEL = 700          # the lazily created worker channel
+THREAD = 900                  # a Discord thread the user typed the request in
 TASK = "find recent GLM papers"
 DIRECTIVE = f"@dispatch {WORKER_KEY} {TASK}"
 WORKER_ANSWER = "worker found 3 papers"
@@ -261,21 +262,27 @@ def _fake_provision(rig, monkeypatch, calls):
     monkeypatch.setattr(provision, "create_bot", _create_bot)
 
 
-def _wire_io(rig, monkeypatch, *, tts=False):
+def _wire_io(rig, monkeypatch, *, tts=False, thread_aware=False):
     """Fake the platform I/O seams below the handler (the lane suite's
     attribute names) and record every delivery: ``sent`` (final text per
-    chat), ``played`` (VC playback), ``tts_calls`` (synthesis texts)."""
+    chat), ``played`` (VC playback), ``tts_calls`` (synthesis texts).
+    ``thread_aware`` records the REAL destination: Discord's ``send`` lets
+    ``metadata.thread_id`` win over ``chat_id``, so a lane that inherits a
+    thread stamp visibly posts into that thread even though its ``chat_id``
+    names a different channel (the 2026-12-21 Shopping List leak)."""
     sent, played, tts_calls = [], [], []
 
     async def _send(**kwargs):
         chat_id = str(kwargs.get("chat_id"))
         content = kwargs.get("content")
-        sent.append((chat_id, content))
-        channel = rig.channels.get(chat_id)
+        destination = (str((kwargs.get("metadata") or {}).get("thread_id") or chat_id)
+                       if thread_aware else chat_id)
+        sent.append((destination, content))
+        channel = rig.channels.get(destination)
         if channel is None:
             # the lazily created worker channel: the first delivery into it
             # materializes it (production: the created channel exists)
-            channel = rig.channels[chat_id] = _FakeChannel(chat_id)
+            channel = rig.channels[destination] = _FakeChannel(destination)
         if content:
             channel.post(content)  # a posted reply IS channel history
         return SendResult(success=True, message_id=str(next(_ids)))
@@ -333,15 +340,17 @@ def _install_handler(rig, calls, responses, *, phase_b=PHASE_B_ANSWER):
 
 
 def _trigger(rig, *, text=TRIGGER_TEXT, chat_id=HOME,
-             message_type=MessageType.TEXT):
+             message_type=MessageType.TEXT, thread_id=None):
     """A message in a BOUND channel, through the REAL ``build_source`` (the
     binding verdict stamps the orchestrator profile), carrying a raw message
-    whose channel is the fake channel — the history-window fetches need it."""
+    whose channel is the fake channel — the history-window fetches need it.
+    ``thread_id`` puts the trigger inside a Discord thread (the send-path
+    metadata the worker lane must NOT inherit)."""
     channel = rig.channels[str(chat_id)]
     raw = _FakeMessage(next(_ids), text, _HUMAN, channel=channel)
     source = rig.adapter.build_source(
-        chat_id=str(chat_id), chat_type="group", user_id=USER,
-        user_name="Operator", guild_id=str(GUILD))
+        chat_id=str(chat_id), chat_type="thread" if thread_id else "group", user_id=USER,
+        user_name="Operator", guild_id=str(GUILD), thread_id=thread_id)
     return MessageEvent(text=text, source=source, raw_message=raw,
                         message_type=message_type, message_id=str(raw.id))
 
@@ -425,6 +434,71 @@ def test_directive_dispatches_through_the_worker_and_summarizes(rig, monkeypatch
     # phase B), the summary into the home channel
     assert (str(WORKER_CHANNEL), WORKER_ANSWER) in seams.sent
     assert (str(HOME), PHASE_B_ANSWER) in seams.sent
+
+
+# ── (1b) Threaded home: the worker's RAW answer must NOT leak ────────────────
+
+def test_worker_reply_never_leaks_into_the_users_thread(rig, monkeypatch):
+    """REGRESSION (2026-12-21 "Shopping List" thread): a request typed in a
+    thread made the worker lane inherit the trigger's ``thread_id``. Discord's
+    ``send`` lets ``metadata.thread_id`` WIN over ``chat_id``, so the worker's
+    RAW answer (vault filenames, MOCs, lint notes) was delivered into the
+    USER's thread ~18s before the phase-B summary: the user saw the helper's
+    internals, then "that list's already up" as if a separate action had
+    happened. The worker lane is a synthetic turn on its OWN channel — it
+    carries no thread identity, and only the phase-B answer reaches the user.
+    """
+    _seed(rig)
+    _fake_provision(rig, monkeypatch, [])
+    seams = _wire_io(rig, monkeypatch, thread_aware=True)
+    calls = []
+    _install_handler(rig, calls, {ORCH: DIRECTIVE, WORKER_PROFILE: WORKER_ANSWER})
+
+    trigger = _trigger(rig, thread_id=str(THREAD))
+    _drive(rig, trigger)
+
+    # The worker's answer belongs in its OWN channel (where the history
+    # fallback scrapes), NEVER in the user's thread.
+    assert (str(THREAD), WORKER_ANSWER) not in seams.sent
+    assert (str(WORKER_CHANNEL), WORKER_ANSWER) in seams.sent
+    # ONLY the orchestrator's phase-B answer reaches the user's thread.
+    assert [content for dest, content in seams.sent
+            if dest == str(THREAD)] == [PHASE_B_ANSWER]
+    worker_call = next(c for c in calls
+                       if getattr(c.source, "profile", None) == WORKER_PROFILE)
+    assert worker_call.source.thread_id is None
+    assert worker_call.source.parent_chat_id is None
+    assert worker_call.source.prospective_thread_id is None
+    assert worker_call.reply_anchor_override == ""
+    phase_b = next(c for c in calls
+                   if getattr(c, concierge_mixin._CONCIERGE_DISPATCH_ATTR, None))
+    assert phase_b.source.thread_id == str(THREAD)
+    assert phase_b.reply_anchor_override == trigger.message_id
+
+
+def test_phase_b_context_frames_the_result_as_the_orchestrators_own_dispatch(
+        rig, monkeypatch):
+    """REGRESSION (2026-12-21): a bare "[Helper replied]" context block read
+    like an INDEPENDENT event, so the orchestrator answered "that list's
+    already up — the Notes Bot just created it" and offered to do the same
+    work a second time. The block must say plainly that this is the result of
+    the dispatch the orchestrator ITSELF just made, and what kind of reply is
+    wanted."""
+    _seed(rig)
+    _fake_provision(rig, monkeypatch, [])
+    _wire_io(rig, monkeypatch)
+    calls = []
+    _install_handler(rig, calls, {ORCH: DIRECTIVE, WORKER_PROFILE: WORKER_ANSWER})
+
+    _drive(rig, _trigger(rig))
+
+    phase_b = next(c for c in calls
+                   if getattr(c, concierge_mixin._CONCIERGE_DISPATCH_ATTR, None))
+    context = phase_b.channel_context or ""
+    assert f"[{WORKER_TITLE} replied]" in context
+    assert "result of the dispatch YOU made" in context
+    assert "not a new request" in context
+    assert "never offer to do the work again" in context
 
 
 # ── (1a) Uploaded files reach the worker as PATHS (2026-12 Monaco regression) ──
@@ -514,8 +588,10 @@ def test_synthetic_lanes_have_unique_request_identities(rig, monkeypatch):
     routed answer and a misleading ``/reset`` error card.
 
     Each synthetic lane must carry its OWN ``message_id`` (a unique request id
-    per request / target session / routing decision), and ``reply_anchor_override``
-    must keep replies quoting the real trigger exactly as before.
+    per request / target session / routing decision). The phase-B lane keeps
+    ``reply_anchor_override`` so its answer quotes the real trigger; the WORKER
+    lane deliberately does NOT — a worker post must never quote the user's
+    message from a different channel (see the thread-leak regression below).
     """
     _seed(rig)
     _fake_provision(rig, monkeypatch, [])
@@ -540,9 +616,10 @@ def test_synthetic_lanes_have_unique_request_identities(rig, monkeypatch):
     assert worker_call.message_id != trigger.message_id
     assert phase_b.message_id != trigger.message_id
     assert worker_call.message_id != phase_b.message_id
-    # Replies still quote the REAL user message (the field
+    # The phase-B answer still quotes the REAL user message (the field
     # _reply_anchor_for_event honours over message_id), byte-for-byte as before.
-    assert worker_call.reply_anchor_override == trigger.message_id
+    # The worker lane opts out: its answer goes to the worker's OWN channel.
+    assert worker_call.reply_anchor_override == ""
     assert phase_b.reply_anchor_override == trigger.message_id
 
 

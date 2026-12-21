@@ -209,6 +209,21 @@ def test_orchestrator_soul_carries_dispatch_protocol_and_worker_catalog():
         )
 
 
+def test_orchestrator_soul_frames_the_dispatch_result():
+    """REGRESSION (2026-12-21 Shopping List thread): the phase-B turn saw a
+    bare "[Notes Bot replied]" block and answered as if a SEPARATE action had
+    happened ("that list's already up"), pasting helper internals and then
+    offering to do the same work again. The persona must state that a
+    dispatch result belongs to the orchestrator's OWN dispatch and that the
+    reply is a short confirmation, nothing else."""
+    soul = get_blueprint("orchestrator").soul
+    assert "## When a dispatch comes back" in soul
+    assert "ONE short confirmation" in soul
+    assert "Never describe the helper's internal work" in soul
+    assert "never offer to do the same work again" in soul
+    assert "Hermes" not in soul
+
+
 def test_orchestrator_is_last_in_catalog_and_absent_from_picker():
     """The orchestrator is LAST IN CATALOG (CLI + programmatic dispatch use
     it there) but ABSENT FROM the picker: the provisioning model
